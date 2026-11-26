@@ -1,0 +1,71 @@
+name: CI - Rust (Cargo)
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory containing Cargo.toml
+        type: string
+        default: "."
+      toolchain:
+        description: Rust toolchain (stable, beta, nightly, or version)
+        type: string
+        default: "stable"
+      run-fmt:
+        description: Enforce `cargo fmt --all -- --check`
+        type: boolean
+        default: true
+      run-clippy:
+        description: Enforce `cargo clippy --all-targets -- -D warnings`
+        type: boolean
+        default: true
+      run-test:
+        description: Run `cargo test`
+        type: boolean
+        default: true
+      os-matrix:
+        description: JSON array of runner OS labels (e.g. '["ubuntu-latest"]' or '["ubuntu-latest","windows-latest","macos-latest"]')
+        type: string
+        default: '["ubuntu-latest"]'
+      cargo-features:
+        description: Optional extra cargo flags (e.g. "--all-features")
+        type: string
+        default: ""
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJson(inputs.os-matrix) }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ inputs.toolchain }}
+          components: clippy, rustfmt
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.working-directory }}
+
+      - name: Check formatting
+        if: inputs.run-fmt && matrix.os == 'ubuntu-latest'
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        if: inputs.run-clippy
+        run: cargo clippy --all-targets ${{ inputs.cargo-features }} -- -D warnings
+
+      - name: Test
+        if: inputs.run-test
+        run: cargo test --all-targets ${{ inputs.cargo-features }}

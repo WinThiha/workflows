@@ -1,0 +1,89 @@
+name: CI - iOS (Swift / Xcode)
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory containing Package.swift or Xcode project/workspace
+        type: string
+        default: "."
+      macos-runner:
+        description: GitHub macOS runner label
+        type: string
+        default: "macos-15"
+      xcode-version:
+        description: Optional Xcode version (uses runner default if empty)
+        type: string
+        default: ""
+      project:
+        description: Path to .xcodeproj (relative to working-directory)
+        type: string
+        default: ""
+      workspace:
+        description: Path to .xcworkspace (relative to working-directory)
+        type: string
+        default: ""
+      scheme:
+        description: Xcode scheme name (required when using project or workspace)
+        type: string
+        default: ""
+      destination:
+        description: xcodebuild destination
+        type: string
+        default: "platform=iOS Simulator,name=iPhone 16"
+      run-tests:
+        description: Run unit tests (if false, only builds)
+        type: boolean
+        default: true
+
+jobs:
+  ios:
+    name: iOS (${{ inputs.working-directory }})
+    runs-on: ${{ inputs.macos-runner }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode version
+        if: inputs.xcode-version != ''
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: ${{ inputs.xcode-version }}
+
+      - name: Build & test Swift Package
+        if: inputs.project == '' && inputs.workspace == ''
+        shell: bash
+        run: |
+          swift build
+          if [ "${{ inputs.run-tests }}" = "true" ]; then
+            swift test
+          fi
+
+      - name: Build & test Xcode project/workspace
+        if: inputs.project != '' || inputs.workspace != ''
+        shell: bash
+        run: |
+          if [ -z "${{ inputs.scheme }}" ]; then
+            echo "::error::Input 'scheme' is required when 'project' or 'workspace' is set."
+            exit 1
+          fi
+          ACTION="build"
+          if [ "${{ inputs.run-tests }}" = "true" ]; then
+            ACTION="test"
+          fi
+          if [ -n "${{ inputs.workspace }}" ]; then
+            xcodebuild "$ACTION" \
+              -workspace "${{ inputs.workspace }}" \
+              -scheme "${{ inputs.scheme }}" \
+              -destination "${{ inputs.destination }}" \
+              CODE_SIGNING_ALLOWED=NO
+          else
+            xcodebuild "$ACTION" \
+              -project "${{ inputs.project }}" \
+              -scheme "${{ inputs.scheme }}" \
+              -destination "${{ inputs.destination }}" \
+              CODE_SIGNING_ALLOWED=NO
+          fi

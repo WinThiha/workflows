@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [{{ default_branch }}]
+
+concurrency:
+  group: {% raw %}${{ github.workflow }}-${{ github.ref }}{% endraw %}
+  cancel-in-progress: true
+
+jobs:
+  pr-guard:
+    if: github.event_name == 'pull_request'
+    uses: {{ workflows_repo }}/.github/workflows/pr-guard.yml@{{ workflows_ref }}
+{%- if include_web %}
+
+  web:
+    uses: {{ workflows_repo }}/.github/workflows/ci-web.yml@{{ workflows_ref }}
+    with:
+      working-directory: "{{ web_dir }}"
+{%- endif %}
+{%- if include_android %}
+
+  android:
+    uses: {{ workflows_repo }}/.github/workflows/ci-android.yml@{{ workflows_ref }}
+    with:
+      working-directory: "{{ android_dir }}"
+{%- endif %}
+{%- if include_ios %}
+
+  ios:
+    uses: {{ workflows_repo }}/.github/workflows/ci-ios.yml@{{ workflows_ref }}
+    with:
+      working-directory: "{{ ios_dir }}"
+{%- if ios_scheme %}
+      scheme: "{{ ios_scheme }}"
+{%- endif %}
+{%- endif %}
+{%- if include_rust %}
+
+  rust:
+    uses: {{ workflows_repo }}/.github/workflows/ci-rust.yml@{{ workflows_ref }}
+    with:
+      working-directory: "{{ rust_dir }}"
+{%- endif %}
+{%- if include_desktop %}
+
+  desktop:
+    uses: {{ workflows_repo }}/.github/workflows/ci-desktop.yml@{{ workflows_ref }}
+    with:
+      framework: "{{ desktop_framework }}"
+      working-directory: "{{ desktop_dir }}"
+{%- endif %}

@@ -1,0 +1,285 @@
+name: Release - Web (Cloudflare Pages / GitHub Pages / Dokploy)
+
+on:
+  workflow_call:
+    inputs:
+      provider:
+        description: Deploy target ("cloudflare-pages", "github-pages", "dokploy-webhook", or "dokploy-ghcr")
+        type: string
+        required: true
+      tag-name:
+        description: Release tag (e.g. v1.2.0) used for Docker image tagging and deploy metadata
+        type: string
+        default: "latest"
+      working-directory:
+        description: Directory containing package.json (or Dockerfile for dokploy-ghcr)
+        type: string
+        default: "."
+      node-version:
+        description: Node.js version for build providers (cloudflare-pages / github-pages)
+        type: string
+        default: "22"
+      build-command:
+        description: Optional custom build command (defaults to `<pm> run build`)
+        type: string
+        default: ""
+      output-dir:
+        description: Static build output directory relative to working-directory (e.g. dist, out, build)
+        type: string
+        default: "dist"
+      cloudflare-project:
+        description: Cloudflare Pages project name (required when provider is cloudflare-pages)
+        type: string
+        default: ""
+      dockerfile:
+        description: Path to Dockerfile relative to working-directory (for dokploy-ghcr)
+        type: string
+        default: "Dockerfile"
+      image-name:
+        description: Optional lowercase GHCR image name (defaults to repository owner/name)
+        type: string
+        default: ""
+      ref:
+        description: Git ref to checkout (defaults to tag-name if not 'latest', else current ref)
+        type: string
+        default: ""
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        description: Cloudflare API token with Pages Edit permission
+        required: false
+      CLOUDFLARE_ACCOUNT_ID:
+        description: Cloudflare Account ID
+        required: false
+      DOKPLOY_WEBHOOK_URL:
+        description: Dokploy application deploy webhook URL
+        required: false
+      DOKPLOY_WEBHOOK_TOKEN:
+        description: Optional Bearer token if your Dokploy endpoint requires authorization
+        required: false
+
+jobs:
+  cloudflare-pages:
+    if: inputs.provider == 'cloudflare-pages'
+    name: Deploy to Cloudflare Pages
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || (inputs.tag-name != 'latest' && inputs.tag-name || '') }}
+
+      - name: Detect package manager
+        id: pm
+        shell: bash
+        run: |
+          if [ -f "pnpm-lock.yaml" ] || [ -f "../pnpm-lock.yaml" ]; then
+            echo "manager=pnpm" >> "$GITHUB_OUTPUT"
+            echo "install=pnpm install --frozen-lockfile" >> "$GITHUB_OUTPUT"
+            echo "build=pnpm run build" >> "$GITHUB_OUTPUT"
+          elif [ -f "bun.lock" ] || [ -f "bun.lockb" ]; then
+            echo "manager=bun" >> "$GITHUB_OUTPUT"
+            echo "install=bun install --frozen-lockfile" >> "$GITHUB_OUTPUT"
+            echo "build=bun run build" >> "$GITHUB_OUTPUT"
+          elif [ -f "yarn.lock" ]; then
+            echo "manager=yarn" >> "$GITHUB_OUTPUT"
+            echo "install=yarn install --frozen-lockfile" >> "$GITHUB_OUTPUT"
+            echo "build=yarn build" >> "$GITHUB_OUTPUT"
+          else
+            echo "manager=npm" >> "$GITHUB_OUTPUT"
+            echo "install=$( [ -f package-lock.json ] && echo 'npm ci' || echo 'npm install' )" >> "$GITHUB_OUTPUT"
+            echo "build=npm run build" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup pnpm
+        if: steps.pm.outputs.manager == 'pnpm'
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Bun
+        if: steps.pm.outputs.manager == 'bun'
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Install & build
+        shell: bash
+        run: |
+          ${{ steps.pm.outputs.install }}
+          if [ -n "${{ inputs.build-command }}" ]; then
+            ${{ inputs.build-command }}
+          else
+            ${{ steps.pm.outputs.build }}
+          fi
+
+      - name: Deploy via Wrangler
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: ${{ inputs.working-directory }}
+          command: pages deploy ${{ inputs.output-dir }} --project-name=${{ inputs.cloudflare-project }}
+
+  github-pages:
+    if: inputs.provider == 'github-pages'
+    name: Deploy to GitHub Pages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || (inputs.tag-name != 'latest' && inputs.tag-name || '') }}
+
+      - name: Detect package manager
+        id: pm
+        shell: bash
+        run: |
+          if [ -f "pnpm-lock.yaml" ] || [ -f "../pnpm-lock.yaml" ]; then
+            echo "manager=pnpm" >> "$GITHUB_OUTPUT"
+            echo "install=pnpm install --frozen-lockfile" >> "$GITHUB_OUTPUT"
+            echo "build=pnpm run build" >> "$GITHUB_OUTPUT"
+          elif [ -f "bun.lock" ] || [ -f "bun.lockb" ]; then
+            echo "manager=bun" >> "$GITHUB_OUTPUT"
+            echo "install=bun install --frozen-lockfile" >> "$GITHUB_OUTPUT"
+            echo "build=bun run build" >> "$GITHUB_OUTPUT"
+          elif [ -f "yarn.lock" ]; then
+            echo "manager=yarn" >> "$GITHUB_OUTPUT"
+            echo "install=yarn install --frozen-lockfile" >> "$GITHUB_OUTPUT"
+            echo "build=yarn build" >> "$GITHUB_OUTPUT"
+          else
+            echo "manager=npm" >> "$GITHUB_OUTPUT"
+            echo "install=$( [ -f package-lock.json ] && echo 'npm ci' || echo 'npm install' )" >> "$GITHUB_OUTPUT"
+            echo "build=npm run build" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup pnpm
+        if: steps.pm.outputs.manager == 'pnpm'
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Bun
+        if: steps.pm.outputs.manager == 'bun'
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Install & build
+        shell: bash
+        run: |
+          ${{ steps.pm.outputs.install }}
+          if [ -n "${{ inputs.build-command }}" ]; then
+            ${{ inputs.build-command }}
+          else
+            ${{ steps.pm.outputs.build }}
+          fi
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ inputs.working-directory }}/${{ inputs.output-dir }}
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  dokploy-webhook:
+    if: inputs.provider == 'dokploy-webhook'
+    name: Trigger Dokploy Deploy Webhook
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Dokploy webhook
+        shell: bash
+        env:
+          DOKPLOY_WEBHOOK_URL: ${{ secrets.DOKPLOY_WEBHOOK_URL }}
+          DOKPLOY_WEBHOOK_TOKEN: ${{ secrets.DOKPLOY_WEBHOOK_TOKEN }}
+        run: |
+          if [ -z "$DOKPLOY_WEBHOOK_URL" ]; then
+            echo "::error::Secret DOKPLOY_WEBHOOK_URL is required for dokploy-webhook."
+            exit 1
+          fi
+          if [ -n "$DOKPLOY_WEBHOOK_TOKEN" ]; then
+            curl --fail-with-body -sS -X POST "$DOKPLOY_WEBHOOK_URL" \
+              -H "Authorization: Bearer $DOKPLOY_WEBHOOK_TOKEN" \
+              -H "Content-Type: application/json" \
+              -d "{\"tag\":\"${{ inputs.tag-name }}\"}"
+          else
+            curl --fail-with-body -sS -X POST "$DOKPLOY_WEBHOOK_URL" \
+              -H "Content-Type: application/json" \
+              -d "{\"tag\":\"${{ inputs.tag-name }}\"}"
+          fi
+
+  dokploy-ghcr:
+    if: inputs.provider == 'dokploy-ghcr'
+    name: Build GHCR Image & Trigger Dokploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || (inputs.tag-name != 'latest' && inputs.tag-name || '') }}
+
+      - name: Compute image name
+        id: image
+        shell: bash
+        run: |
+          RAW="${{ inputs.image-name || github.repository }}"
+          LOWER=$(echo "$RAW" | tr '[:upper:]' '[:lower:]')
+          echo "name=ghcr.io/${LOWER}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.working-directory }}
+          file: ${{ inputs.working-directory }}/${{ inputs.dockerfile }}
+          push: true
+          tags: |
+            ${{ steps.image.outputs.name }}:${{ inputs.tag-name }}
+            ${{ steps.image.outputs.name }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trigger Dokploy pull & restart
+        if: secrets.DOKPLOY_WEBHOOK_URL != ''
+        shell: bash
+        env:
+          DOKPLOY_WEBHOOK_URL: ${{ secrets.DOKPLOY_WEBHOOK_URL }}
+          DOKPLOY_WEBHOOK_TOKEN: ${{ secrets.DOKPLOY_WEBHOOK_TOKEN }}
+        run: |
+          if [ -n "$DOKPLOY_WEBHOOK_TOKEN" ]; then
+            curl --fail-with-body -sS -X POST "$DOKPLOY_WEBHOOK_URL" \
+              -H "Authorization: Bearer $DOKPLOY_WEBHOOK_TOKEN"
+          else
+            curl --fail-with-body -sS -X POST "$DOKPLOY_WEBHOOK_URL"
+          fi

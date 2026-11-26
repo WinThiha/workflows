@@ -1,0 +1,173 @@
+name: Release - Android (GitHub Release / Google Play / Firebase)
+
+on:
+  workflow_call:
+    inputs:
+      tag-name:
+        description: Release tag created by Release Please (e.g. v1.2.0)
+        type: string
+        required: true
+      working-directory:
+        description: Directory containing gradlew
+        type: string
+        default: "."
+      java-version:
+        description: Temurin JDK version
+        type: string
+        default: "21"
+      build-apk:
+        description: Build and attach release APK to GitHub Release
+        type: boolean
+        default: true
+      build-aab:
+        description: Build release AAB (automatically enabled if publishing to Google Play)
+        type: boolean
+        default: false
+      apk-glob:
+        description: Glob pattern relative to working-directory for release APKs
+        type: string
+        default: "app/build/outputs/apk/release/*.apk"
+      aab-glob:
+        description: Glob pattern relative to working-directory for release AABs
+        type: string
+        default: "app/build/outputs/bundle/release/*.aab"
+      android-package-name:
+        description: Android applicationId (required if publishing to Google Play)
+        type: string
+        default: ""
+      publish-play-track:
+        description: Google Play track ("none", "internal", "alpha", "beta", "production")
+        type: string
+        default: "none"
+      publish-firebase:
+        description: Publish APK to Firebase App Distribution
+        type: boolean
+        default: false
+      firebase-groups:
+        description: Comma-separated Firebase tester groups
+        type: string
+        default: "testers"
+    secrets:
+      KEYSTORE_BASE64:
+        description: Base64-encoded Android release keystore (.jks / .keystore)
+        required: false
+      KEYSTORE_PASSWORD:
+        description: Keystore password
+        required: false
+      KEY_ALIAS:
+        description: Signing key alias
+        required: false
+      KEY_PASSWORD:
+        description: Signing key password
+        required: false
+      PLAY_SERVICE_ACCOUNT_JSON:
+        description: Google Play service account JSON (required when publish-play-track != none)
+        required: false
+      FIREBASE_APP_ID:
+        description: Firebase Android App ID (required when publish-firebase is true)
+        required: false
+      FIREBASE_SERVICE_CREDENTIALS:
+        description: Firebase service account JSON (required when publish-firebase is true)
+        required: false
+
+jobs:
+  android-release:
+    name: Android Release (${{ inputs.tag-name }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag-name }}
+
+      - name: Setup JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode signing keystore
+        if: secrets.KEYSTORE_BASE64 != ''
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release-keystore.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release-keystore.jks" >> "$GITHUB_ENV"
+
+      - name: Build Android release artifacts
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          TASKS=""
+          if [ "${{ inputs.build-apk }}" = "true" ] || [ "${{ inputs.publish-firebase }}" = "true" ]; then
+            TASKS="$TASKS assembleRelease"
+          fi
+          if [ "${{ inputs.build-aab }}" = "true" ] || [ "${{ inputs.publish-play-track }}" != "none" ]; then
+            TASKS="$TASKS bundleRelease"
+          fi
+          if [ -z "$TASKS" ]; then
+            echo "No Android release build targets enabled."
+            exit 0
+          fi
+          ./gradlew $TASKS --stacktrace
+
+      - name: Stage release artifacts & checksums
+        id: stage
+        shell: bash
+        run: |
+          STAGE_DIR="$RUNNER_TEMP/android-release"
+          mkdir -p "$STAGE_DIR"
+          shopt -s nullglob
+          for f in ${{ inputs.apk-glob }} ${{ inputs.aab-glob }}; do
+            cp "$f" "$STAGE_DIR/"
+          done
+          if [ -z "$(ls -A "$STAGE_DIR")" ]; then
+            echo "::error::No release APK or AAB files found matching configured globs."
+            exit 1
+          fi
+          (cd "$STAGE_DIR" && sha256sum * > android-SHA256SUMS.txt)
+          echo "stage_dir=$STAGE_DIR" >> "$GITHUB_OUTPUT"
+          FIRST_APK=$(ls "$STAGE_DIR"/*.apk 2>/dev/null | head -n 1 || true)
+          FIRST_AAB=$(ls "$STAGE_DIR"/*.aab 2>/dev/null | head -n 1 || true)
+          echo "apk_path=$FIRST_APK" >> "$GITHUB_OUTPUT"
+          echo "aab_path=$FIRST_AAB" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifacts to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ inputs.tag-name }}" "${{ steps.stage.outputs.stage_dir }}"/* --clobber
+
+      - name: Publish to Google Play
+        if: inputs.publish-play-track != 'none' && steps.stage.outputs.aab_path != ''
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ${{ inputs.android-package-name }}
+          releaseFiles: ${{ steps.stage.outputs.aab_path }}
+          track: ${{ inputs.publish-play-track }}
+          status: completed
+
+      - name: Publish to Firebase App Distribution
+        if: inputs.publish-firebase && steps.stage.outputs.apk_path != ''
+        uses: wzieba/Firebase-Distribution-Github-Action@v1
+        with:
+          appId: ${{ secrets.FIREBASE_APP_ID }}
+          serviceCredentialsFileContent: ${{ secrets.FIREBASE_SERVICE_CREDENTIALS }}
+          groups: ${{ inputs.firebase-groups }}
+          file: ${{ steps.stage.outputs.apk_path }}
+          releaseNotes: "Release ${{ inputs.tag-name }}"

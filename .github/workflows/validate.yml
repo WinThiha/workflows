@@ -1,0 +1,68 @@
+name: Validate Workflows & Copier Template
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  pr-guard:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/pr-guard.yml
+
+  validate:
+    name: Lint YAML, JSON & Render Copier Templates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Validate YAML and JSON files
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, json, yaml, sys
+
+          for path in sorted(glob.glob(".github/workflows/*.yml") + ["copier.yml"]):
+              with open(path, encoding="utf-8") as f:
+                  yaml.safe_load(f)
+              print(f"OK YAML: {path}")
+
+          for path in sorted(["renovate/base.json", "release-please-config.json", ".release-please-manifest.json"]):
+              with open(path, encoding="utf-8") as f:
+                  json.load(f)
+              print(f"OK JSON: {path}")
+          PY
+
+      - name: Smoke-test Copier rendering across platform profiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_profile() {
+            local name="$1"; shift
+            local dir="/tmp/copier-test-$name"
+            rm -rf "$dir"
+            uvx copier copy --trust --defaults "$@" . "$dir"
+            python3 - "$dir" <<'PY'
+          import glob, json, os, sys, yaml
+          root = sys.argv[1]
+          for path in sorted(glob.glob(os.path.join(root, ".github/workflows/*.yml"))):
+              with open(path, encoding="utf-8") as f:
+                  content = f.read()
+              assert "{%" not in content and "%}" not in content, f"Unrendered Jinja in {path}"
+              yaml.safe_load(content)
+              print(f"  OK rendered YAML: {os.path.relpath(path, root)}")
+          for path in sorted(glob.glob(os.path.join(root, "*.json"))):
+              with open(path, encoding="utf-8") as f:
+                  json.load(f)
+              print(f"  OK rendered JSON: {os.path.relpath(path, root)}")
+          PY
+          }
+
+          test_profile web-cf -d include_web=true -d web_deploy=cloudflare-pages -d cloudflare_project=demo-site
+          test_profile web-dokploy-android -d include_web=true -d web_deploy=dokploy-webhook -d include_android=true
+          test_profile rust-tauri -d include_rust=true -d include_desktop=true -d desktop_framework=tauri
+          test_profile electron-ghpages -d include_web=true -d web_deploy=github-pages -d include_desktop=true -d desktop_framework=electron

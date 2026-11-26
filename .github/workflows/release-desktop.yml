@@ -1,0 +1,256 @@
+name: Release - Desktop (Rust / Tauri / Electron)
+
+on:
+  workflow_call:
+    inputs:
+      framework:
+        description: Desktop framework ("rust", "tauri", or "electron")
+        type: string
+        required: true
+      tag-name:
+        description: Release tag created by Release Please (e.g. v1.2.0)
+        type: string
+        required: true
+      working-directory:
+        description: Project directory (containing Cargo.toml or package.json)
+        type: string
+        default: "."
+      binary-name:
+        description: Binary name for standalone Rust releases (defaults to repo name if empty)
+        type: string
+        default: ""
+      node-version:
+        description: Node.js version (for Tauri and Electron)
+        type: string
+        default: "22"
+      rust-toolchain:
+        description: Rust toolchain (for Rust and Tauri)
+        type: string
+        default: "stable"
+      os-matrix:
+        description: JSON array of target OS runners
+        type: string
+        default: '["ubuntu-latest","windows-latest","macos-latest"]'
+      electron-release-script:
+        description: npm script to build Electron release installers
+        type: string
+        default: "dist"
+      electron-output-glob:
+        description: Glob (relative to working-directory) of Electron installers to upload
+        type: string
+        default: "dist/*.{AppImage,deb,rpm,exe,msi,dmg,zip}"
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        description: Optional Tauri updater signing private key
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        description: Optional password for Tauri signing private key
+        required: false
+
+jobs:
+  rust-release:
+    if: inputs.framework == 'rust'
+    name: Rust Release (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJson(inputs.os-matrix) }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag-name }}
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ inputs.rust-toolchain }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.working-directory }}
+
+      - name: Build release binary
+        shell: bash
+        run: cargo build --release --locked
+
+      - name: Package & upload to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BIN="${{ inputs.binary-name || github.event.repository.name }}"
+          OS_SLUG="${{ matrix.os }}"
+          STAGE="$RUNNER_TEMP/rust-pkg"
+          mkdir -p "$STAGE"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            ARCHIVE="${BIN}-${{ inputs.tag-name }}-${OS_SLUG}.zip"
+            cp "target/release/${BIN}.exe" "$STAGE/"
+            pwsh -NoProfile -Command "Compress-Archive -Path '$STAGE/*' -DestinationPath '$RUNNER_TEMP/$ARCHIVE' -Force"
+          else
+            ARCHIVE="${BIN}-${{ inputs.tag-name }}-${OS_SLUG}.tar.gz"
+            cp "target/release/${BIN}" "$STAGE/"
+            tar -czf "$RUNNER_TEMP/$ARCHIVE" -C "$STAGE" .
+          fi
+          (cd "$RUNNER_TEMP" && sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256")
+          gh release upload "${{ inputs.tag-name }}" \
+            "$RUNNER_TEMP/$ARCHIVE" \
+            "$RUNNER_TEMP/${ARCHIVE}.sha256" \
+            --clobber
+
+  tauri-release:
+    if: inputs.framework == 'tauri'
+    name: Tauri Release (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJson(inputs.os-matrix) }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag-name }}
+
+      - name: Install Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            pkg-config
+
+      - name: Detect package manager
+        id: pm
+        shell: bash
+        run: |
+          if [ -f "pnpm-lock.yaml" ]; then
+            echo "manager=pnpm" >> "$GITHUB_OUTPUT"
+            echo "install=pnpm install --frozen-lockfile" >> "$GITHUB_OUTPUT"
+          elif [ -f "yarn.lock" ]; then
+            echo "manager=yarn" >> "$GITHUB_OUTPUT"
+            echo "install=yarn install --frozen-lockfile" >> "$GITHUB_OUTPUT"
+          else
+            echo "manager=npm" >> "$GITHUB_OUTPUT"
+            echo "install=$( [ -f package-lock.json ] && echo 'npm ci' || echo 'npm install' )" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup pnpm
+        if: steps.pm.outputs.manager == 'pnpm'
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ inputs.rust-toolchain }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.working-directory }}/src-tauri
+
+      - name: Install frontend dependencies
+        shell: bash
+        run: ${{ steps.pm.outputs.install }}
+
+      - name: Build and attach Tauri bundles to GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: ${{ inputs.working-directory }}
+          tagName: ${{ inputs.tag-name }}
+          releaseName: ${{ inputs.tag-name }}
+          releaseDraft: false
+          prerelease: false
+
+  electron-release:
+    if: inputs.framework == 'electron'
+    name: Electron Release (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJson(inputs.os-matrix) }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag-name }}
+
+      - name: Detect package manager
+        id: pm
+        shell: bash
+        run: |
+          if [ -f "pnpm-lock.yaml" ]; then
+            echo "manager=pnpm" >> "$GITHUB_OUTPUT"
+            echo "install=pnpm install --frozen-lockfile" >> "$GITHUB_OUTPUT"
+            echo "run=pnpm run" >> "$GITHUB_OUTPUT"
+          elif [ -f "yarn.lock" ]; then
+            echo "manager=yarn" >> "$GITHUB_OUTPUT"
+            echo "install=yarn install --frozen-lockfile" >> "$GITHUB_OUTPUT"
+            echo "run=yarn" >> "$GITHUB_OUTPUT"
+          else
+            echo "manager=npm" >> "$GITHUB_OUTPUT"
+            echo "install=$( [ -f package-lock.json ] && echo 'npm ci' || echo 'npm install' )" >> "$GITHUB_OUTPUT"
+            echo "run=npm run" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup pnpm
+        if: steps.pm.outputs.manager == 'pnpm'
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Install & build Electron installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ${{ steps.pm.outputs.install }}
+          ${{ steps.pm.outputs.run }} ${{ inputs.electron-release-script }}
+
+      - name: Upload Electron installers to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob extglob
+          FILES=( ${{ inputs.electron-output-glob }} )
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "::warning::No files matched '${{ inputs.electron-output-glob }}'. If electron-builder already published directly, you can ignore this."
+            exit 0
+          fi
+          gh release upload "${{ inputs.tag-name }}" "${FILES[@]}" --clobber

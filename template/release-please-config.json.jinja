@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "packages": {
+    ".": {
+      "release-type": "{{ release_type }}",
+      "include-component-in-tag": false{% if include_desktop and desktop_framework == 'tauri' %},
+      "extra-files": [
+        {
+          "type": "json",
+          "path": "{% if desktop_dir != '.' %}{{ desktop_dir }}/{% endif %}src-tauri/tauri.conf.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "toml",
+          "path": "{% if desktop_dir != '.' %}{{ desktop_dir }}/{% endif %}src-tauri/Cargo.toml",
+          "jsonpath": "$.package.version"
+        }{% if release_type != 'node' %},
+        {
+          "type": "json",
+          "path": "{% if desktop_dir != '.' %}{{ desktop_dir }}/{% endif %}package.json",
+          "jsonpath": "$.version"
+        }{% endif %}
+      ]{% endif %}
+    }
+  }
+}

@@ -1,0 +1,43 @@
+name: PR Guard
+
+on:
+  workflow_call:
+    inputs:
+      require-conventional-title:
+        description: Enforce Conventional Commits format on PR titles (required for Release Please)
+        type: boolean
+        default: true
+      allowed-types:
+        description: Newline-separated list of allowed Conventional Commit types
+        type: string
+        default: |
+          feat
+          fix
+          docs
+          style
+          refactor
+          perf
+          test
+          build
+          ci
+          chore
+          revert
+
+jobs:
+  conventional-title:
+    if: ${{ inputs.require-conventional-title }}
+    name: Conventional PR Title
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Validate PR title
+        uses: amannn/action-semantic-pull-request@v5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: ${{ inputs.allowed-types }}
+          requireScope: false
+          subjectPattern: ^(?![A-Z]).+$
+          subjectPatternError: |
+            The PR title subject "{subject}" should start with a lowercase letter (e.g. "feat: add dark mode").

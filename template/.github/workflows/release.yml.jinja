@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  push:
+    branches: [{{ default_branch }}]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+{%- if include_web and web_deploy == 'github-pages' %}
+  pages: write
+  id-token: write
+{%- endif %}
+{%- if include_web and web_deploy == 'dokploy-ghcr' %}
+  packages: write
+{%- endif %}
+
+jobs:
+  release-please:
+    uses: {{ workflows_repo }}/.github/workflows/release-please.yml@{{ workflows_ref }}
+{%- if include_web and web_deploy != 'none' %}
+
+  release-web:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: {{ workflows_repo }}/.github/workflows/release-web.yml@{{ workflows_ref }}
+    with:
+      provider: "{{ web_deploy }}"
+      tag-name: {% raw %}${{ needs.release-please.outputs.tag_name }}{% endraw %}
+      working-directory: "{{ web_dir }}"
+{%- if web_deploy == 'cloudflare-pages' %}
+      cloudflare-project: "{{ cloudflare_project }}"
+      output-dir: "{{ web_output_dir }}"
+    secrets:
+      CLOUDFLARE_API_TOKEN: {% raw %}${{ secrets.CLOUDFLARE_API_TOKEN }}{% endraw %}
+      CLOUDFLARE_ACCOUNT_ID: {% raw %}${{ secrets.CLOUDFLARE_ACCOUNT_ID }}{% endraw %}
+{%- elif web_deploy == 'github-pages' %}
+      output-dir: "{{ web_output_dir }}"
+{%- elif web_deploy in ['dokploy-webhook', 'dokploy-ghcr'] %}
+    secrets:
+      DOKPLOY_WEBHOOK_URL: {% raw %}${{ secrets.DOKPLOY_WEBHOOK_URL }}{% endraw %}
+      DOKPLOY_WEBHOOK_TOKEN: {% raw %}${{ secrets.DOKPLOY_WEBHOOK_TOKEN }}{% endraw %}
+{%- endif %}
+{%- endif %}
+{%- if include_android %}
+
+  release-android:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: {{ workflows_repo }}/.github/workflows/release-android.yml@{{ workflows_ref }}
+    with:
+      tag-name: {% raw %}${{ needs.release-please.outputs.tag_name }}{% endraw %}
+      working-directory: "{{ android_dir }}"
+      publish-play-track: "{{ android_play_track }}"
+{%- if android_package_name %}
+      android-package-name: "{{ android_package_name }}"
+{%- endif %}
+      publish-firebase: {{ android_firebase | lower }}
+    secrets:
+      KEYSTORE_BASE64: {% raw %}${{ secrets.ANDROID_KEYSTORE_BASE64 }}{% endraw %}
+      KEYSTORE_PASSWORD: {% raw %}${{ secrets.ANDROID_KEYSTORE_PASSWORD }}{% endraw %}
+      KEY_ALIAS: {% raw %}${{ secrets.ANDROID_KEY_ALIAS }}{% endraw %}
+      KEY_PASSWORD: {% raw %}${{ secrets.ANDROID_KEY_PASSWORD }}{% endraw %}
+{%- if android_play_track != 'none' %}
+      PLAY_SERVICE_ACCOUNT_JSON: {% raw %}${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}{% endraw %}
+{%- endif %}
+{%- if android_firebase %}
+      FIREBASE_APP_ID: {% raw %}${{ secrets.FIREBASE_APP_ID }}{% endraw %}
+      FIREBASE_SERVICE_CREDENTIALS: {% raw %}${{ secrets.FIREBASE_SERVICE_CREDENTIALS }}{% endraw %}
+{%- endif %}
+{%- endif %}
+{%- if include_rust and rust_release_binaries %}
+
+  release-rust:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: {{ workflows_repo }}/.github/workflows/release-desktop.yml@{{ workflows_ref }}
+    with:
+      framework: "rust"
+      tag-name: {% raw %}${{ needs.release-please.outputs.tag_name }}{% endraw %}
+      working-directory: "{{ rust_dir }}"
+{%- if rust_binary_name %}
+      binary-name: "{{ rust_binary_name }}"
+{%- endif %}
+{%- endif %}
+{%- if include_desktop %}
+
+  release-desktop:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: {{ workflows_repo }}/.github/workflows/release-desktop.yml@{{ workflows_ref }}
+    with:
+      framework: "{{ desktop_framework }}"
+      tag-name: {% raw %}${{ needs.release-please.outputs.tag_name }}{% endraw %}
+      working-directory: "{{ desktop_dir }}"
+{%- if desktop_framework == 'tauri' %}
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: {% raw %}${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}{% endraw %}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: {% raw %}${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}{% endraw %}
+{%- endif %}
+{%- endif %}

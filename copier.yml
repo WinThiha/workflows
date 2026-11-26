@@ -1,0 +1,168 @@
+_subdirectory: template
+_templates_suffix: .jinja
+_skip_if_exists:
+  - .release-please-manifest.json
+
+workflows_repo:
+  type: str
+  help: Central reusable workflows repository (owner/repo)
+  default: winthiha/workflows
+
+workflows_ref:
+  type: str
+  help: Floating major tag or branch to pin (e.g. v1)
+  default: v1
+
+default_branch:
+  type: str
+  help: Default git branch name
+  default: main
+
+initial_version:
+  type: str
+  help: Starting SemVer version (ignored if .release-please-manifest.json already exists)
+  default: 0.1.0
+
+include_web:
+  type: bool
+  help: Include Web CI/Release (TypeScript / Node.js)?
+  default: false
+
+web_dir:
+  type: str
+  help: Path to Web package.json directory
+  default: "."
+  when: "{{ include_web }}"
+
+web_deploy:
+  type: str
+  help: Web release deploy target
+  choices:
+    - none
+    - cloudflare-pages
+    - github-pages
+    - dokploy-webhook
+    - dokploy-ghcr
+  default: none
+  when: "{{ include_web }}"
+
+cloudflare_project:
+  type: str
+  help: Cloudflare Pages project name
+  default: my-project
+  when: "{{ include_web and web_deploy == 'cloudflare-pages' }}"
+
+web_output_dir:
+  type: str
+  help: Static build output directory (relative to web_dir)
+  default: dist
+  when: "{{ include_web and web_deploy in ['cloudflare-pages', 'github-pages'] }}"
+
+include_android:
+  type: bool
+  help: Include Android CI/Release (Gradle / Kotlin)?
+  default: false
+
+android_dir:
+  type: str
+  help: Path to Android Gradle directory (containing gradlew)
+  default: "."
+  when: "{{ include_android }}"
+
+android_play_track:
+  type: str
+  help: Google Play release track (use 'none' for GitHub Releases APK only)
+  choices:
+    - none
+    - internal
+    - alpha
+    - beta
+    - production
+  default: none
+  when: "{{ include_android }}"
+
+android_package_name:
+  type: str
+  help: Android applicationId (e.g. com.example.app)
+  default: ""
+  when: "{{ include_android and android_play_track != 'none' }}"
+
+android_firebase:
+  type: bool
+  help: Also publish Android release APK to Firebase App Distribution?
+  default: false
+  when: "{{ include_android }}"
+
+include_ios:
+  type: bool
+  help: Include iOS CI (Swift / Xcode on macOS runner)?
+  default: false
+
+ios_dir:
+  type: str
+  help: Path to iOS project or Swift package directory
+  default: "."
+  when: "{{ include_ios }}"
+
+ios_scheme:
+  type: str
+  help: Xcode scheme name (leave empty for SwiftPM Package.swift)
+  default: ""
+  when: "{{ include_ios }}"
+
+include_rust:
+  type: bool
+  help: Include standalone Rust (Cargo) CI?
+  default: false
+
+rust_dir:
+  type: str
+  help: Path to Cargo.toml directory
+  default: "."
+  when: "{{ include_rust }}"
+
+rust_release_binaries:
+  type: bool
+  help: Build & upload cross-platform Rust binaries on release?
+  default: false
+  when: "{{ include_rust }}"
+
+rust_binary_name:
+  type: str
+  help: Rust binary name (leave empty to default to repo name)
+  default: ""
+  when: "{{ include_rust and rust_release_binaries }}"
+
+include_desktop:
+  type: bool
+  help: Include Desktop App CI/Release (Tauri or Electron)?
+  default: false
+
+desktop_framework:
+  type: str
+  help: Desktop app framework
+  choices:
+    - tauri
+    - electron
+  default: tauri
+  when: "{{ include_desktop }}"
+
+desktop_dir:
+  type: str
+  help: Path to Desktop app directory (containing package.json)
+  default: "."
+  when: "{{ include_desktop }}"
+
+release_type:
+  type: str
+  help: Primary Release Please versioning strategy
+  choices:
+    - node
+    - rust
+    - simple
+  default: "{% if include_web or include_desktop %}node{% elif include_rust %}rust{% else %}simple{% endif %}"
+
+include_renovate:
+  type: bool
+  help: Add renovate.json extending the shared Renovate preset?
+  default: true
