@@ -5,9 +5,14 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   pr-guard:
     if: github.event_name == 'pull_request'
+    permissions:
+      pull-requests: read
     uses: ./.github/workflows/pr-guard.yml
 
   validate:
