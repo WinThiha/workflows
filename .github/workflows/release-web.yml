@@ -271,12 +271,15 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Trigger Dokploy pull & restart
-        if: secrets.DOKPLOY_WEBHOOK_URL != ''
         shell: bash
         env:
           DOKPLOY_WEBHOOK_URL: ${{ secrets.DOKPLOY_WEBHOOK_URL }}
           DOKPLOY_WEBHOOK_TOKEN: ${{ secrets.DOKPLOY_WEBHOOK_TOKEN }}
         run: |
+          if [ -z "$DOKPLOY_WEBHOOK_URL" ]; then
+            echo "DOKPLOY_WEBHOOK_URL not set; skipping Dokploy webhook trigger."
+            exit 0
+          fi
           if [ -n "$DOKPLOY_WEBHOOK_TOKEN" ]; then
             curl --fail-with-body -sS -X POST "$DOKPLOY_WEBHOOK_URL" \
               -H "Authorization: Bearer $DOKPLOY_WEBHOOK_TOKEN"
