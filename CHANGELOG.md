@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/WinThiha/workflows/compare/v1.1.0...v1.1.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* guard DOKPLOY_WEBHOOK_URL in run step instead of step if expression ([2c89385](https://github.com/WinThiha/workflows/commit/2c89385a443f9c1a7bed5961ba3d01269754c7c7))
+
 ## [1.1.0](https://github.com/WinThiha/workflows/compare/v1.0.0...v1.1.0) (2026-12-14)
 
 
