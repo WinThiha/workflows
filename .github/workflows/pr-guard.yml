@@ -22,6 +22,29 @@ on:
           ci
           chore
           revert
+      require-testing-checklist:
+        description: Require a non-empty Markdown testing checklist section in the PR description
+        type: boolean
+        default: false
+      checklist-heading:
+        description: Heading text (## or ###) containing tester verification items
+        type: string
+        default: "Testing checklist"
+      skip-checklist-label:
+        description: PR label that bypasses the testing checklist requirement
+        type: string
+        default: "no-qa"
+      skip-checklist-types:
+        description: Newline-separated Conventional Commit PR title types that bypass the testing checklist
+        type: string
+        default: |
+          docs
+          style
+          test
+          build
+          ci
+          chore
+          revert
 
 jobs:
   conventional-title:
@@ -41,3 +64,75 @@ jobs:
           subjectPattern: ^(?![A-Z]).+$
           subjectPatternError: |
             The PR title subject "{subject}" should start with a lowercase letter (e.g. "feat: add dark mode").
+
+  testing-checklist:
+    if: ${{ inputs.require-testing-checklist }}
+    name: PR Testing Checklist
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Validate PR testing checklist
+        uses: actions/github-script@v7
+        env:
+          CHECKLIST_HEADING: ${{ inputs.checklist-heading }}
+          SKIP_LABEL: ${{ inputs.skip-checklist-label }}
+          SKIP_TYPES: ${{ inputs.skip-checklist-types }}
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (!pr) {
+              core.info("Not a pull_request event; skipping testing checklist check.");
+              return;
+            }
+
+            const labels = (pr.labels || []).map((l) => String(l.name || "").toLowerCase());
+            const skipLabel = (process.env.SKIP_LABEL || "").trim().toLowerCase();
+            if (labels.includes("autorelease: pending") || (skipLabel && labels.includes(skipLabel))) {
+              core.info("Skipping testing checklist check due to PR label.");
+              return;
+            }
+
+            const title = String(pr.title || "").trim();
+            const skipTypes = new Set(
+              String(process.env.SKIP_TYPES || "")
+                .split(/\r?\n/)
+                .map((t) => t.trim().toLowerCase())
+                .filter(Boolean)
+            );
+            const typeMatch = title.match(/^([a-z]+)(?:\([^)]+\))?!?:/i);
+            if (typeMatch && skipTypes.has(typeMatch[1].toLowerCase())) {
+              core.info(`Skipping testing checklist check for commit type "${typeMatch[1]}".`);
+              return;
+            }
+
+            const heading = (process.env.CHECKLIST_HEADING || "Testing checklist").trim();
+            const escapedHeading = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const body = String(pr.body || "").replace(/\r\n/g, "\n");
+            const headingRegex = new RegExp(`^#{2,3}\\s+${escapedHeading}\\s*$`, "im");
+            const match = headingRegex.exec(body);
+
+            if (!match) {
+              core.setFailed(
+                `Missing "## ${heading}" section in the PR description. Add at least one "- [ ] ..." item for testers, or apply the "${skipLabel || "no-qa"}" label if no manual verification is needed.`
+              );
+              return;
+            }
+
+            const afterHeading = body.slice(match.index + match[0].length);
+            const nextHeading = afterHeading.search(/\n#{1,3}\s+/);
+            const section = (nextHeading === -1 ? afterHeading : afterHeading.slice(0, nextHeading))
+              .replace(/<!--[\s\S]*?-->/g, "");
+
+            const items = section
+              .split("\n")
+              .filter((line) => /^\s*[-*]\s+\[[ xX]\]\s+\S/.test(line));
+
+            if (items.length === 0) {
+              core.setFailed(
+                `"## ${heading}" must include at least one non-empty checklist item (e.g. "- [ ] Verify flow on testing app"), or apply the "${skipLabel || "no-qa"}" label.`
+              );
+              return;
+            }
+
+            core.info(`Found ${items.length} testing checklist item(s) under "## ${heading}".`);

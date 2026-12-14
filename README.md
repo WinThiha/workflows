@@ -10,7 +10,8 @@ Centralized, reusable GitHub Actions workflows, Copier onboarding templates, and
 
 | Workflow | Purpose |
 | --- | --- |
-| `pr-guard.yml` | Enforces Conventional Commit PR titles (feeds Release Please). |
+| `pr-guard.yml` | Enforces Conventional Commit PR titles (feeds Release Please) and optionally requires a `## Testing checklist` section in PR descriptions. |
+| `qa-checklist.yml` | Writes per-commit testing checklists to the Actions job summary (`mode: commit`) or aggregates batch QA checklists into a sticky Release PR comment (`mode: release`) while preserving checked boxes. |
 | `ci-web.yml` | Auto-detects `pnpm`/`npm`/`yarn`/`bun`, caches deps, runs `lint`, `typecheck`, `test`, `build` (skips missing scripts so older repos onboard cleanly). |
 | `ci-android.yml` | JDK + Gradle cache, lint, unit tests, debug APK artifact. |
 | `ci-ios.yml` | macOS runner supporting SwiftPM (`Package.swift`) and Xcode projects/workspaces. |
